@@ -1,7 +1,7 @@
 - [首頁](Home)
 - 自駕車
     - [簡介](自駕車簡介)
-    - [PID Controller 介紹](formula-trend-toi/wiki/PID-controller-介紹)
+    - [PID Controller 介紹](PID-controller-介紹)
 - [開發環境架設](開發環境架設)
 - [真實車輛](真實車輛)
 - [模擬器](模擬器)
