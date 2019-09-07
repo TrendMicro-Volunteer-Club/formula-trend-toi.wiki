@@ -16,3 +16,6 @@ PID 是工程上常見的控制方法，會把輸出的數值與期望值做比�
 
 
 Reference [Wiki](https://zh.wikipedia.org/wiki/PID%E6%8E%A7%E5%88%B6%E5%99%A8#%E6%AF%94%E4%BE%8B%E6%8E%A7%E5%88%B6%E9%A0%85)
+
+
+https://meetpatrickchiu.wordpress.com/category/%E8%B7%9F%E8%91%97%E6%B4%BE%E5%A4%A7%E6%98%9F%E5%AD%B8%E8%87%AA%E9%A7%95%E8%BB%8A/
