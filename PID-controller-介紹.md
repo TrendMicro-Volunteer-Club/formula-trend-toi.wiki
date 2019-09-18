@@ -39,9 +39,9 @@ $K_d$ 會影響車子拉回目標路線的時間，$K_d$越大轉回來的時間
 > ![](images/introduction/D_Gain_Compare.png)
 
 ### $K_i$
-用來控制是否維持走同個方向，假如
-當$K_i$小，對變動的反應速度較慢
-當$K_i$大，對變動的反應速度快，導致不穩定
+用來控制是否維持走同個方向，假如  
+當$K_i$小，對變動的反應速度較慢  
+當$K_i$大，對變動的反應速度快，導致不穩定  
 > ![](images/introduction/I_Gain_Compare.png)
 > ![](images/introduction/I_Compare.png)
 
