@@ -43,10 +43,10 @@ $K_d$ 會影響車子拉回目標路線的時間，$K_d$越大轉回來的時間
 當$K_i$小，對變動的反應速度較慢  
 當$K_i$大，對變動的反應速度快，導致不穩定  
 > ![](images/introduction/I_Gain_Compare.png)
-> ![](images/introduction/I_Compare.png)
+> ![](images/introduction/i_Compare.png)
 
 
-更詳細的內容請看影片
+更詳細的內容請看影片  
 [![self-driving car](https://img.youtube.com/vi/4Y7zG48uHRo/0.jpg)](https://www.youtube.com/watch?v=4Y7zG48uHRo)
 
 
