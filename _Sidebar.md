@@ -19,4 +19,4 @@
     - [逆向辨識](逆向辨識)
     - [黃綠燈偵測](黃綠燈偵測)
 - [範例程式說明](samplebot介紹)
-    - [notebook](samplebot_follow_red_line.ipynb)
+    - [notebook](sample_bot/follow_red_line/samplebot_follow_red_line.ipynb)
