@@ -18,4 +18,5 @@
     - [號誌辨識](號誌辨識)
     - [逆向辨識](逆向辨識)
     - [黃綠燈偵測](黃綠燈偵測)
-- [範例程式說明](samplebot_follow_red_line.ipynb)
+- [範例程式說明](samplebot介紹)
+    - [notebook](https://github.com/TrendMicro-Volunteer-Club/formula-trend-toi/blob/master/sample_bot/follow_red_line/samplebot_follow_red_line.ipynb)
