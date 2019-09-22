@@ -6,6 +6,8 @@ Sample bot包含以下系統:
 - Image Processor
 - Auto Drive
 
+![](images/introduction/structure.png)
+
 ### PID
 
 負責PID的運算，更新，相關的邏輯
