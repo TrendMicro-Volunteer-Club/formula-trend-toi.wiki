@@ -34,3 +34,232 @@
 
 相對其他物件處理單元型的工作，autoDrive負責整合，像是串接影像與方向盤角度、何時該剎車、何時該倒車，甚至看到岔路多久要轉方向盤等等各種狀況的邏輯。AutoDrive處理完資料後會將油門跟方向盤角度轉給Car去回給模擬器。
 
+# 程式碼說明
+
+本段會解說sample_bot.py內的程式碼。這份是模擬器用的自架程式，和最後實體車得程式碼雷同。
+
+首先，需要的元件包含
+```python
+from time import time
+from PIL  import Image  # 影像處理
+from io   import BytesIO
+
+import os
+import cv2  # 影像處理
+import math # 數學處理
+import numpy as np  # 數學處理
+import base64 # 數學處理
+import logging
+```
+
+接下來先看class PID，每一個PID物件會儲存計算PID所需要的參數，包含Kp,Ki,Kd,當前值等。
+```python
+class PID:
+    def __init__(self, Kp, Ki, Kd, max_integral, min_interval = 0.001, set_point = 0.0, last_time = None):
+        self._Kp           = Kp
+        self._Ki           = Ki
+        self._Kd           = Kd
+        self._min_interval = min_interval
+        self._max_integral = max_integral
+
+        self._set_point    = set_point
+        self._last_time    = last_time if last_time is not None else time()
+        self._p_value      = 0.0
+        self._i_value      = 0.0
+        self._d_value      = 0.0
+        self._d_time       = 0.0
+        self._d_error      = 0.0
+        self._last_error   = 0.0
+        self._output       = 0.0
+```
+
+PID內的update 會包含每個參數的計算方式  
+輸出 = Kp*當前誤差(p) + Ki*過去累積誤差(i) + Kd*未來誤差(d)
+```python
+    def update(self, cur_value, cur_time = None):
+        if cur_time is None:
+            cur_time = time()
+
+        error   = self._set_point - cur_value
+        d_time  = cur_time - self._last_time
+        d_error = error - self._last_error
+
+        if d_time >= self._min_interval:
+            self._p_value   = error
+            self._i_value   = min(max(error * d_time, -self._max_integral), self._max_integral)
+            self._d_value   = d_error / d_time if d_time > 0 else 0.0
+            self._output    = self._p_value * self._Kp + self._i_value * self._Ki + self._d_value * self._Kd
+
+            self._d_time     = d_time
+            self._d_error    = d_error
+            self._last_time  = cur_time
+            self._last_error = error
+
+        return self._output
+```
+
+接下來看影像處理的部分，相關的程式碼封裝在物件ImageProcessor內。首先是測試用到的影像顯示跟儲存。
+```python
+class ImageProcessor(object):
+    # for debugging, pop up a windows and shows current image
+    @staticmethod
+    def show_image(img, name = "image", scale = 1.0):
+        if scale and scale != 1.0:
+            img = cv2.resize(img, newsize, interpolation=cv2.INTER_CUBIC) 
+
+        cv2.namedWindow(name, cv2.WINDOW_AUTOSIZE)
+        cv2.imshow(name, img)
+        cv2.waitKey(1)
+
+    # for debugging, store current image into a JPG file.
+    @staticmethod
+    def save_image(folder, img, prefix = "img", suffix = ""):
+        from datetime import datetime
+        filename = "%s-%s%s.jpg" % (prefix, datetime.now().strftime('%Y%m%d-%H%M%S-%f'), suffix)
+        cv2.imwrite(os.path.join(folder, filename), img, [int(cv2.IMWRITE_JPEG_QUALITY), 90])
+```
+
+因為方向盤角度是從影像上的資料計算而來，所以這個物件內也包含角度計算。
+```python
+    # calculation between Degree and radius (半徑 角度)
+    @staticmethod
+    def rad2deg(radius):
+        return radius / np.pi * 180.0
+
+    # calculation between Degree and radius (半徑 角度)
+    @staticmethod
+    def deg2rad(degree):
+        return degree / 180.0 * np.pi
+```
+
+當一張影像進來，為了方便後面使用我們會先對這張影像做一系列的修改來降低雜訊與光線干擾，這些前置行為稱作**前處理**。
+
+影像的前處理首先要注意每個image package( PIL, opencv等)對影像的RGB儲存的方式可能會有差異，如RGB, BGR這種順序上的不同，在不同的package間操作影像時要記得做轉換。 
+```python
+ # 調整影像RGB  BGR的順序
+    @staticmethod
+    def bgr2rgb(img):
+        return cv2.cvtColor(img, cv2.COLOR_BGR2RGB)
+```
+
+前處理也包含影像的亮度彩度調整，將影響轉成灰階來表示亮度，針對當前畫面上的亮度做正規化，正規化後的值會比較方便做罰值的選擇。
+```python
+    # 範例
+    # x=np.array([1,2,3,5,6,7,8,9])
+    # np.clip(x,3,8)
+    # Out[88]:
+    # array([3, 3, 3, 5, 6, 7, 8, 8])
+
+    # 正規亮度
+    @staticmethod
+    def _normalize_brightness(img):
+        maximum = img.max()
+        if maximum == 0:
+            return img
+        adjustment = min(255.0/img.max(), 3.0)
+        normalized = np.clip(img * adjustment, 0, 255)
+        normalized = np.array(normalized, dtype=np.uint8)
+        return normalized
+```
+  
+影像資料會有色彩差異，如果沒有轉到HSV色彩空間，對於RGB可以透過濾波器的作法將顏色一致，即可避免一些光影變化的問題，但效果有限。在這個做法內除了處理三原色外，也將黃色轉為黑色。
+```python
+    # 將影像中的彩度調高，紅色系變鮮紅色、綠色變鮮綠色等。
+    @staticmethod
+    def _flatten_rgb(img):
+        r, g, b = cv2.split(img)
+        r_filter = (r == np.maximum(np.maximum(r, g), b)) & (r >= 120) & (g < 150) & (b < 150)
+        g_filter = (g == np.maximum(np.maximum(r, g), b)) & (g >= 120) & (r < 150) & (b < 150)
+        b_filter = (b == np.maximum(np.maximum(r, g), b)) & (b >= 120) & (r < 150) & (g < 150)
+
+        # 建立黃色filter並給予特定值，使在不干擾RGB的情況下將黃色區塊塗黑
+        y_filter = ((r >= 128) & (g >= 128) & (b < 100))
+        r[y_filter], g[y_filter] = 255, 255
+        b[np.invert(y_filter)] = 0
+
+        b[b_filter], b[np.invert(b_filter)] = 255, 0
+        r[r_filter], r[np.invert(r_filter)] = 255, 0
+        g[g_filter], g[np.invert(g_filter)] = 255, 0
+
+        flattened = cv2.merge((r, g, b))
+        return flattened
+```
+
+影像裁切，切下半張~
+```python
+    # 裁切下半張影像
+    @staticmethod
+    def _crop_image(img):
+        bottom_half_ratios = (0.6, 0.8)
+        bottom_half_slice  = slice(*(int(x * img.shape[0]) for x in bottom_half_ratios))
+        bottom_half        = img[bottom_half_slice, :, :]
+        return bottom_half
+```
+
+我們將這些前處理的行為放在同一個函式內，讓其他人方便使用。
+```python
+# 影像前處理，所有想要前處理的動作都放這邊。
+    @staticmethod
+    def preprocess(img):
+        img = ImageProcessor._crop_image(img)
+        #img = ImageProcessor._normalize_brightness(img)
+        img = ImageProcessor._flatten_rgb(img)
+        return img
+```
+
+前面都是介紹影像的基本處理，跟車子這個主題無關，接下來我們介紹"為了車子"所需要操作的行為。
+
+首先，自駕車必須知道車道在哪，這邊有兩派做法可以選擇。  
+**方法一: 尋找線段，跟著線段走**  
+車道是直線，我們可以"尋找線段"。用opencv內建的方法(請到[濾波器](https://github.com/TrendMicro-Volunteer-Club/formula-trend-toi/wiki/%E6%BF%BE%E6%B3%A2%E5%99%A8)跟[霍夫轉換](https://github.com/TrendMicro-Volunteer-Club/formula-trend-toi/wiki/%E9%9C%8D%E5%A4%AB%E8%BD%89%E6%8F%9B)閱讀細節)找到線段後跟著線走。
+
+```python
+ # 透過GaussianBlur & HoughLines尋找畫面中的線段
+    @staticmethod
+    def find_lines(img):
+        """
+        this method return a set of lines data. Each line were build by 2 points, so you will get two (x,y) pairs for each of them.
+        """
+        return lines
+    
+    @staticmethod
+    def find_steering_angle_by_line(img, last_steering_angle, debug = True):
+        """
+        calculate the best line to follow.
+        """
+        return (np.pi/2 - steering_angle)
+```
+
+**方法二：透過顏色找到車道**
+這個教學設計可行走的賽道為紅色，可以透過找到紅色的區塊來判定可行走方向。
+```python
+@staticmethod
+    def find_steering_angle_by_color(img, last_steering_angle, debug = True):
+        image_height = img.shape[0]
+        image_width  = img.shape[1]
+        camera_x     = image_width / 2
+        img_g        = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
+        tracks       = [len(x[x > 20]) for x in [img_g]]
+        #print tracks
+        tracks_seen  = [y for y in tracks if y > 2000]
+
+        if len(tracks_seen) == 0:
+            return 0.0
+
+        _target = img_g
+        _y, _x = np.where(_target == 76)
+
+        px = np.mean(_x)
+        if np.isnan(px):
+            return 0.0
+        steering_angle = math.atan2(image_height*3, (px - camera_x))
+
+        if debug:
+            #draw the steering direction
+            r = 60
+            x = image_width / 2 + int(r * math.cos(steering_angle))
+            y = image_height    - int(r * math.sin(steering_angle))
+            cv2.line(img, (image_width / 2, image_height), (x, y), (255, 0, 255), 2)
+
+        return (np.pi/2 - steering_angle) * 2.0
+```
