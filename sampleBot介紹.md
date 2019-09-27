@@ -270,3 +270,165 @@ class ImageProcessor(object):
 
         return (np.pi/2 - steering_angle) * 2.0
 ```
+
+AutoDrive物件負責串接從模擬器來的資料，傳遞給ImageProcessor並且更新PID，所有的邏輯判斷都寫在AutoDrive內。 模擬器的影像會從 on_dashboard送進來(實體車從dashboard拿的到的資訊只有影像，沒有last_steering_angle, throttle)
+
+```python
+class AutoDrive(object):
+    STEERING_PID_Kp             = 0.3
+    STEERING_PID_Ki             = 0.01
+    STEERING_PID_Kd             = 0.1
+    STEERING_PID_max_integral   = 10
+    THROTTLE_PID_Kp             = 0.02
+    THROTTLE_PID_Ki             = 0.005
+    THROTTLE_PID_Kd             = 0.02
+    THROTTLE_PID_max_integral   = 0.5
+    MAX_STEERING_HISTORY        = 1
+    MAX_THROTTLE_HISTORY        = 1
+    DEFAULT_SPEED               = 1.2
+
+    debug = False
+
+    def __init__(self, car, record_folder = None):
+        self._record_folder    = record_folder
+        self._steering_pid     = PID(Kp=self.STEERING_PID_Kp  , Ki=self.STEERING_PID_Ki  , Kd=self.STEERING_PID_Kd  , max_integral=self.STEERING_PID_max_integral  )
+        self._throttle_pid     = PID(Kp=self.THROTTLE_PID_Kp  , Ki=self.THROTTLE_PID_Ki  , Kd=self.THROTTLE_PID_Kd  , max_integral=self.THROTTLE_PID_max_integral  )
+        self._throttle_pid.assign_set_point(self.DEFAULT_SPEED)
+        self._steering_history = []
+        self._throttle_history = []
+        self._car = car
+        self._car.register(self)
+
+
+    def on_dashboard(self, src_img, last_steering_angle, speed, throttle, info):
+        track_img     = ImageProcessor.preprocess(src_img)
+        current_angle = ImageProcessor.find_steering_angle_by_color(track_img, last_steering_angle, debug = self.debug)
+        #current_angle = ImageProcessor.find_steering_angle_by_line(track_img, last_steering_angle, debug = self.debug)
+        steering_angle = self._steering_pid.update(-current_angle)
+        throttle       = self._throttle_pid.update(speed)
+
+        if self.debug:
+            ImageProcessor.show_image(src_img, "source")
+            ImageProcessor.show_image(track_img, "track")
+            #logit("steering PID: %0.2f (%0.2f) => %0.2f (%0.2f)" % (current_angle, ImageProcessor.rad2deg(current_angle), steering_angle, ImageProcessor.rad2deg(steering_angle)))
+            #logit("throttle PID: %0.4f => %0.4f" % (speed, throttle))
+            #logit("info: %s" % repr(info))
+
+        if self._record_folder:
+            suffix = "-deg%0.3f" % (ImageProcessor.rad2deg(steering_angle))
+            ImageProcessor.save_image(self._record_folder, src_img  , prefix = "cam", suffix = suffix)
+            ImageProcessor.save_image(self._record_folder, track_img, prefix = "trk", suffix = suffix)
+
+        #smooth the control signals
+        self._steering_history.append(steering_angle)
+        self._steering_history = self._steering_history[-self.MAX_STEERING_HISTORY:]
+        self._throttle_history.append(throttle)
+        self._throttle_history = self._throttle_history[-self.MAX_THROTTLE_HISTORY:]
+
+        #self._car.control(steering_angle, throttle)
+        self._car.control(sum(self._steering_history[-15:])/self.MAX_STEERING_HISTORY, sum(self._throttle_history[-15:])/self.MAX_THROTTLE_HISTORY)
+```
+Car物件負責和模擬器溝通，模擬器的資料會藉由dashbaord傳入，而Car會將資料取出後，呼叫AutoDrive內的on_dashboard傳送給autodirve。 並且負責透過Control將油門跟方向盤的輸出回給模擬。
+```python
+class Car(object):
+    MAX_STEERING_ANGLE = 40.0
+
+
+    def __init__(self, control_function):
+        self._driver = None
+        self._control_function = control_function
+
+
+    def register(self, driver):
+        self._driver = driver
+
+
+    def on_dashboard(self, dashboard):
+        #normalize the units of all parameters
+        last_steering_angle = np.pi/2 - float(dashboard["steering_angle"]) / 180.0 * np.pi
+        throttle            = float(dashboard["throttle"])
+        brake               = float(dashboard["brakes"])
+        speed               = float(dashboard["speed"])
+        img                 = ImageProcessor.bgr2rgb(np.asarray(Image.open(BytesIO(base64.b64decode(dashboard["image"])))))
+        del dashboard["image"]
+        print(datetime.now(), dashboard);
+        total_time = float(dashboard["time"])
+        elapsed    = total_time
+
+        info = {
+            "lap"    : int(dashboard["lap"]) if "lap" in dashboard else 0,
+            "elapsed": elapsed,
+            "status" : int(dashboard["status"]) if "status" in dashboard else 0,
+        }
+        self._driver.on_dashboard(img, last_steering_angle, speed, throttle, info)
+
+
+    def control(self, steering_angle, throttle):
+        #convert the values with proper units
+        steering_angle = min(max(ImageProcessor.rad2deg(steering_angle), -Car.MAX_STEERING_ANGLE), Car.MAX_STEERING_ANGLE)
+        self._control_function(steering_angle, throttl
+```
+
+最後，講完每個物件的功能，來到我們的主程式。
+```python
+if __name__ == "__main__":
+    import shutil
+    import argparse
+    from datetime import datetime
+
+    import socketio
+    import eventlet
+    import eventlet.wsgi
+    from flask import Flask
+
+    parser = argparse.ArgumentParser(description='AutoDriveBot')
+    parser.add_argument(
+        'record',
+        type=str,
+        nargs='?',
+        default='',
+        help='Path to image folder to record the images.'
+    )
+    args = parser.parse_args()
+
+    if args.record:
+        if not os.path.exists(args.record):
+            os.makedirs(args.record)
+        logit("Start recording images to %s..." % args.record)
+
+    sio = socketio.Server()
+    def send_control(steering_angle, throttle):    	  
+        sio.emit(
+            "steer",
+            data={
+                'steering_angle': str(steering_angle),
+                'throttle': str(throttle)
+            },
+            skip_sid=True)
+        #print "emit control " +str(datetime.now())
+                   
+    def send_restart():
+        sio.emit(
+            "restart",
+            data={},
+            skip_sid=True)
+
+    car = Car(control_function = send_control)
+    drive = AutoDrive(car, args.record)
+
+    @sio.on('telemetry')
+    def telemetry(sid, dashboard):
+        if dashboard:
+            car.on_dashboard(dashboard)
+        else:
+            sio.emit('manual', data={}, skip_sid=True)
+
+    @sio.on('connect')
+    def connect(sid, environ):
+        send_restart()
+        car.control(0, 0)
+
+    app = socketio.Middleware(sio, Flask(__name__))
+    eventlet.wsgi.server(eventlet.listen(('', 4567)), app)
+
+```
