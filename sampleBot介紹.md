@@ -230,7 +230,7 @@ class ImageProcessor(object):
         return (np.pi/2 - steering_angle)
 ```
 
-**方法二：透過顏色找到車道**
+**方法二：透過顏色找到車道**  
 這個教學設計可行走的賽道為紅色，可以透過找到紅色的區塊來判定可行走方向。
 ```python
 @staticmethod
