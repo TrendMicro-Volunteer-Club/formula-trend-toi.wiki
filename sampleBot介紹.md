@@ -270,8 +270,48 @@ class ImageProcessor(object):
 
         return (np.pi/2 - steering_angle) * 2.0
 ```
+Car物件負責和模擬器溝通，模擬器的資料會藉由dashbaord傳入，而Car會將資料取出後，呼叫AutoDrive內的on_dashboard傳送給autodirve。 並且負責透過Control將油門跟方向盤的輸出回給模擬。
+```python
+class Car(object):
+    MAX_STEERING_ANGLE = 40.0
 
-AutoDrive物件負責串接從模擬器來的資料，傳遞給ImageProcessor並且更新PID，所有的邏輯判斷都寫在AutoDrive內。 模擬器的影像會從 on_dashboard送進來(實體車從dashboard拿的到的資訊只有影像，沒有last_steering_angle, throttle)
+
+    def __init__(self, control_function):
+        self._driver = None
+        self._control_function = control_function
+
+
+    def register(self, driver):
+        self._driver = driver
+
+
+    def on_dashboard(self, dashboard):
+        #normalize the units of all parameters
+        last_steering_angle = np.pi/2 - float(dashboard["steering_angle"]) / 180.0 * np.pi
+        throttle            = float(dashboard["throttle"])
+        brake               = float(dashboard["brakes"])
+        speed               = float(dashboard["speed"])
+        img                 = ImageProcessor.bgr2rgb(np.asarray(Image.open(BytesIO(base64.b64decode(dashboard["image"])))))
+        del dashboard["image"]
+        print(datetime.now(), dashboard);
+        total_time = float(dashboard["time"])
+        elapsed    = total_time
+
+        info = {
+            "lap"    : int(dashboard["lap"]) if "lap" in dashboard else 0,
+            "elapsed": elapsed,
+            "status" : int(dashboard["status"]) if "status" in dashboard else 0,
+        }
+        self._driver.on_dashboard(img, last_steering_angle, speed, throttle, info)
+
+
+    def control(self, steering_angle, throttle):
+        #convert the values with proper units
+        steering_angle = min(max(ImageProcessor.rad2deg(steering_angle), -Car.MAX_STEERING_ANGLE), Car.MAX_STEERING_ANGLE)
+        self._control_function(steering_angle, throttl
+```
+
+AutoDrive物件就是整個程式的核心，包含每個功能元件，如負責串接從模擬器來的資料Car，影像處理的ImageProcessor與速度穩定控制的PID，此物件會負責將資料依序丟給負責的元件，並對應不同的情況做判斷，所有的駕駛邏輯都寫在AutoDrive內，如是否遇到障礙物、是否卡在牆面、走反了需不需要迴轉等。 模擬器的影像會從 on_dashboard送進來(實體車從dashboard拿的到的資訊只有影像，沒有last_steering_angle, throttle)，並傳送最終的方向盤角度與油門回去。
 
 ```python
 class AutoDrive(object):
@@ -328,48 +368,7 @@ class AutoDrive(object):
         #self._car.control(steering_angle, throttle)
         self._car.control(sum(self._steering_history[-15:])/self.MAX_STEERING_HISTORY, sum(self._throttle_history[-15:])/self.MAX_THROTTLE_HISTORY)
 ```
-Car物件負責和模擬器溝通，模擬器的資料會藉由dashbaord傳入，而Car會將資料取出後，呼叫AutoDrive內的on_dashboard傳送給autodirve。 並且負責透過Control將油門跟方向盤的輸出回給模擬。
-```python
-class Car(object):
-    MAX_STEERING_ANGLE = 40.0
-
-
-    def __init__(self, control_function):
-        self._driver = None
-        self._control_function = control_function
-
-
-    def register(self, driver):
-        self._driver = driver
-
-
-    def on_dashboard(self, dashboard):
-        #normalize the units of all parameters
-        last_steering_angle = np.pi/2 - float(dashboard["steering_angle"]) / 180.0 * np.pi
-        throttle            = float(dashboard["throttle"])
-        brake               = float(dashboard["brakes"])
-        speed               = float(dashboard["speed"])
-        img                 = ImageProcessor.bgr2rgb(np.asarray(Image.open(BytesIO(base64.b64decode(dashboard["image"])))))
-        del dashboard["image"]
-        print(datetime.now(), dashboard);
-        total_time = float(dashboard["time"])
-        elapsed    = total_time
-
-        info = {
-            "lap"    : int(dashboard["lap"]) if "lap" in dashboard else 0,
-            "elapsed": elapsed,
-            "status" : int(dashboard["status"]) if "status" in dashboard else 0,
-        }
-        self._driver.on_dashboard(img, last_steering_angle, speed, throttle, info)
-
-
-    def control(self, steering_angle, throttle):
-        #convert the values with proper units
-        steering_angle = min(max(ImageProcessor.rad2deg(steering_angle), -Car.MAX_STEERING_ANGLE), Car.MAX_STEERING_ANGLE)
-        self._control_function(steering_angle, throttl
-```
-
-最後，講完每個物件的功能，來到我們的主程式。
+最後，講完每個物件的功能，來到我們的主程式。主程式包含與模擬器之間的網路溝通，負責建立AutoDrive、Car物件。
 ```python
 if __name__ == "__main__":
     import shutil
