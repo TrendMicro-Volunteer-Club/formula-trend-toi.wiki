@@ -231,7 +231,14 @@ class ImageProcessor(object):
 ```
 
 **方法二：透過顏色找到車道**  
-這個教學設計可行走的賽道為紅色，可以透過找到紅色的區塊來判定可行走方向。
+這個教學設計可行走的賽道為紅色，可以透過找到紅色的區塊來判定可行走方向。  
+1. 找出影像紅色區塊重心
+2. 設定車子中心點在影像正下方計算夾角ɵ。
+3. 為了避免車子一下子轉太多，且平面影像與實體環境深度有落差，我們利用”遠景”概念，用三倍影像高度與X來取方向盤角度ɸ。
+
+![](images/introduction/find_line_by_color.png)
+
+
 ```python
 @staticmethod
     def find_steering_angle_by_color(img, last_steering_angle, debug = True):
